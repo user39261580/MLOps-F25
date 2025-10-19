@@ -1,0 +1,158 @@
+# This workflow will build and push container images to Amazon ECR,
+# and then will deploy task definitions to different Amazon ECS services based on changed folders.
+#
+# To use this workflow, you will need to complete the following set-up steps:
+#
+# 1. Create ECR repositories for each assignment (a0, a1, etc.).
+#    For example: `aws ecr create-repository --repository-name my-project-a0 --region us-east-2`.
+#
+# 2. Create ECS task definitions, clusters, and services for each assignment.
+#    For example, follow the Getting Started guide on the ECS console:
+#      https://us-east-2.console.aws.amazon.com/ecs/home?region=us-east-2#/firstRun
+#
+# 3. Store your ECS task definitions as JSON files in your repository.
+#    For example: .aws/task-definition-a0.json, .aws/task-definition-a1.json
+#
+# 4. Store an IAM user access key in GitHub Actions secrets named `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+#
+# 5. Update the matrix configuration below with your actual AWS resource names.
+
+name: Deploy to Amazon ECS
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'assignments/a0/**'
+      - 'assignments/a1/**'
+
+env:
+  AWS_REGION: us-west-2  # ⚠️ TODO: Set AWS region
+
+permissions:
+  contents: read
+
+jobs:
+  # Detect which folder has changes
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      a0: ${{ steps.filter.outputs.a0 }}
+      a1: ${{ steps.filter.outputs.a1 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Check for changes
+        uses: dorny/paths-filter@v2
+        id: filter
+        with:
+          filters: |
+            a0:
+              - 'assignments/a0/**'
+            a1:
+              - 'assignments/a1/**'
+
+  # Deploy to ECS related to changing folder
+  deploy-a0:
+    name: Deploy a0
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.a0 == 'true'
+    environment: production
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v1
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v1
+
+    - name: Build, tag, and push image to Amazon ECR
+      id: build-image
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+        ECR_REPOSITORY: MY_ECR_REPOSITORY_A0  # ⚠️ TODO: ECR repository
+      # ⚠️ TODO: cd to the folder where dockerfile is
+      run: |
+        # Build a docker container and push it to ECR
+        cd assignments/a0
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+        echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+    - name: Fill in the new image ID in the Amazon ECS task definition
+      id: task-def
+      uses: aws-actions/amazon-ecs-render-task-definition@v1
+      with:
+        task-definition: MY_ECS_TASK_DEFINITION_A0  # ⚠️ TODO: task definition
+        container-name: MY_CONTAINER_NAME_A0        # ⚠️ TODO: container
+        image: ${{ steps.build-image.outputs.image }}
+
+    - name: Deploy Amazon ECS task definition
+      uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+      with:
+        task-definition: ${{ steps.task-def.outputs.task-definition }}
+        service: MY_ECS_SERVICE_A0  # ⚠️ TODO: ECS service
+        cluster: MY_ECS_CLUSTER_A0  # ⚠️ TODO: ECS cluster
+        wait-for-service-stability: true
+
+  deploy-a1:
+    name: Deploy a1
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.a1 == 'true'
+    environment: production
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v1
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v1
+
+    - name: Build, tag, and push image to Amazon ECR
+      id: build-image
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+        ECR_REPOSITORY: user39261580/mlops/a1
+      run: |
+        # Build a docker container and push it to ECR
+        cd assignments/a1
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+        echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+    - name: Fill in the new image ID in the Amazon ECS task definition
+      id: task-def
+      uses: aws-actions/amazon-ecs-render-task-definition@v1
+      with:
+        task-definition: assignments/a1/.aws/task-definition.json
+        container-name: container
+        image: ${{ steps.build-image.outputs.image }}
+
+    - name: Deploy Amazon ECS task definition
+      uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+      with:
+        task-definition: ${{ steps.task-def.outputs.task-definition }}
+        service: mlops-a1
+        cluster: MLOps
+        wait-for-service-stability: true
